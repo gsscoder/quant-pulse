@@ -1,0 +1,65 @@
+signals:
+  - rsi_binance:
+      _binding: rsi_signal
+      ohlcv_service: ohlcv_binance
+
+  - ma_binance:
+      _binding: ma_signal
+      ohlcv_service: ohlcv_binance
+
+  - atr_binance:
+      _binding: atr_signal
+      ohlcv_service: ohlcv_binance
+
+  - dmi_binance:
+      _binding: dmi_signal
+      ohlcv_service: ohlcv_binance
+
+  - macd_binance:
+      _binding: macd_signal
+      ohlcv_service: ohlcv_binance
+
+  - supertrend_binance:
+      _binding: supertrend_signal
+      ohlcv_service: ohlcv_binance
+      atr_signal: atr_binance
+
+  - price_struct_binance:
+      _binding: price_struct_signal
+      ohlcv_service: ohlcv_binance
+
+  - trend_direct_binance:
+      _binding: trend_direct_signal
+      ohlcv_service: ohlcv_binance
+
+  - mntm_quality_binance:
+      _binding: mntm_quality_signal
+      ohlcv_service: ohlcv_binance
+
+services:
+  - cache_manager:
+      _service: cache
+      _binding: CacheManager
+      max_items: 10000
+      max_bytes: 104857600
+
+  - binance_spot_client:
+      _service: exchange/binance_client
+      _binding: BinanceClient
+      _api_url: https://testnet.binance.vision
+      klines_path: /api/v3/klines
+      timeout_sec: 10.0
+      max_retries: 1
+      retry_delay: 0
+
+  - ohlcv_binance:
+      _service: exchange/data_providers
+      _binding: OHLCVFetcher
+      _using:
+        - binance_spot_client
+        - cache_manager
+      ttl_1m: 60
+      ttl_5m: 300
+      ttl_1h: 3600
+      ttl_1d: 86400
+      ttl_default: "closest" # Auto-select nearest TTL

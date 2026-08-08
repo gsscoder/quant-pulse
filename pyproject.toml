@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quant-pulse"
+version = "0.1.0"
+description = "Quant Pulse — reusable Python library for on-demand financial market signals"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+keywords = ["quant-pulse", "trading", "signals", "market-data"]
+authors = [{name = "koder0x"}]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Office/Business :: Financial",
+]
+dependencies = [
+    "numpy==2.3.4",
+    "TA-Lib==0.6.8",
+    "requests==2.32.5",
+    "hyperliquid-python-sdk==0.20.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.0.1", "PyYAML==6.0.3"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.urls]
+Homepage = "https://github.com/gsscoder/quant-pulse"
+Repository = "https://github.com/gsscoder/quant-pulse"
+Issues = "https://github.com/gsscoder/quant-pulse/issues"
