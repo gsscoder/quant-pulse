@@ -409,7 +409,6 @@ class OHLCVFetcher(Service):
                     f"First gap: {gaps[0][2]/1000:.1f}s between timestamps {gaps[0][0]} and {gaps[0][1]}"
                 )
                 # If multiple gaps or very large gap, invalidate cache
-                timeframe_ms = self._timeframe_to_seconds(timeframe) * 1000
                 critical_gap_threshold = timeframe_ms * 5  # 5x timeframe is critical
                 if len(gaps) > 3 or any(gap[2] > critical_gap_threshold for gap in gaps):
                     self.logger.error(

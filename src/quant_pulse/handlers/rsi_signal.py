@@ -14,7 +14,7 @@ Example request:
 }
 """
 
-from quant_pulse._core.handler_abc import Outcome, SignalHandler, OutcomeError, HandlerInput
+from quant_pulse._core.handler_abc import Outcome, SignalHandler, HandlerInput
 import logging
 from typing import Optional, List, TYPE_CHECKING
 import numpy as np

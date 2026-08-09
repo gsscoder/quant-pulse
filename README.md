@@ -2,7 +2,7 @@
 
 Quant Pulse is a lightweight Python library for generating market signals on demand. It supports various targets (asset classes, markets, etc.) and signal operations through a modular architecture that allows for easy extension and customization.
 
-Current Version: **0.1.0 (alpha)**
+Current Version: **0.1.5 (alpha)**
 
 ## Core Principles
 
@@ -27,6 +27,8 @@ Current Version: **0.1.0 (alpha)**
 ## Further Notes
 
 - The codebase is still stabilizing, and contributions via **pull request** are not open yet. Key interfaces are subject to refinement; feel free to experiment with modules, but keep in mind that **breaking changes** may occur.
+
+- **Note:** custom signal handlers and services (extending the internal `SignalHandler`/`Service` base types) cannot yet be plugged in from an external project — the config-driven loader only resolves modules inside this package's own namespace. External extensibility (e.g. entry-point/plugin registration) is a coming-soon update.
 
 ## Installation
 
@@ -70,11 +72,16 @@ src/quant_pulse
 ## Usage
 
 ```python
-import yaml
-from quant_pulse import Context
+from quant_pulse import Context, ConfigBuilder
 
-with open('config/dev.yaml') as f:
-    cfg = yaml.safe_load(f)
+cfg = (
+    ConfigBuilder()
+    .hyperliquid_client('hl_client')
+    .cache_manager()
+    .ohlcv('hl_ohlcv', using=['hl_client', 'cache_manager'])
+    .signal('rsi_hyperliquid', 'rsi_signal', ohlcv_service='hl_ohlcv')
+    .build()
+)
 
 with Context.from_dict(cfg) as ctx:
     sig = ctx.get_signal_handler('rsi_hyperliquid')
@@ -93,25 +100,9 @@ with Context.from_dict(cfg) as ctx:
 
 `out.result` is a plain Python object (`dict`/`list`/etc.) — no serialization step, nothing to decode.
 
-Config can also be built in code instead of YAML, via `ConfigBuilder`:
+`ConfigBuilder` also has typed shortcuts for other bundled exchange clients (`binance_spot_client`, `binance_mf_client`) and a raw `.service()` escape hatch for anything custom — see [`builder.py`](src/quant_pulse/builder.py).
 
-```python
-from quant_pulse import Context, ConfigBuilder
-
-cfg = (
-    ConfigBuilder()
-    .service('hl_client', 'exchange/hyperliquid_client', 'HyperliquidClient',
-              _api_url='https://api.hyperliquid.xyz')
-    .service('hl_ohlcv', 'exchange/data_providers', 'OHLCVFetcher',
-              using=['hl_client'], ttl_1h=3600)
-    .signal('rsi_hyperliquid', 'rsi_signal', ohlcv_service='hl_ohlcv')
-    .build()
-)
-
-ctx = Context.from_dict(cfg)
-```
-
-A runnable version of the first example is at [`samples/rsi_sample.py`](samples/rsi_sample.py). For the simplest possible no-network, no-YAML usage, see [`samples/hello_world.py`](samples/hello_world.py).
+A runnable version of the first example is at [`samples/rsi_sample.py`](samples/rsi_sample.py). For the simplest possible no-network usage, see [`samples/hello_world.py`](samples/hello_world.py).
 
 ## Configuration
 

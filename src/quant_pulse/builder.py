@@ -57,6 +57,97 @@ class ConfigBuilder:
         self._signals[name] = entry
         return self
 
+    def hyperliquid_client(self, name: str = 'hyperliquid_client', timeout_sec: float = 10.0,
+                            max_retries: int = 1, retry_delay: float = 0, **params) -> 'ConfigBuilder':
+        """
+        Register a HyperliquidClient service pinned to the mainnet API URL.
+
+        Args:
+            name: Config name for the service instance
+            timeout_sec: Request timeout (default 10.0)
+            max_retries: Max retry attempts (default 1)
+            retry_delay: Delay between retries (default 0)
+            **params: Additional overrides (excluding _api_url, use .service() for that)
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'exchange/hyperliquid_client', 'HyperliquidClient',
+                             _api_url='https://api.hyperliquid.xyz', timeout_sec=timeout_sec,
+                             max_retries=max_retries, retry_delay=retry_delay, **params)
+
+    def binance_spot_client(self, name: str = 'binance_spot_client', timeout_sec: float = 10.0,
+                             max_retries: int = 1, retry_delay: float = 0, **params) -> 'ConfigBuilder':
+        """
+        Register a BinanceClient service pinned to the spot API URL.
+
+        Args:
+            name: Config name for the service instance
+            timeout_sec: Request timeout (default 10.0)
+            max_retries: Max retry attempts (default 1)
+            retry_delay: Delay between retries (default 0)
+            **params: Additional overrides (excluding _api_url/klines_path, use .service() for that)
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'exchange/binance_client', 'BinanceClient',
+                             _api_url='https://api.binance.com', klines_path='/api/v3/klines',
+                             timeout_sec=timeout_sec, max_retries=max_retries,
+                             retry_delay=retry_delay, **params)
+
+    def binance_mf_client(self, name: str = 'binance_mf_client', timeout_sec: float = 10.0,
+                           max_retries: int = 1, retry_delay: float = 0, **params) -> 'ConfigBuilder':
+        """
+        Register a BinanceClient service pinned to the USDT-margined futures API URL.
+
+        Args:
+            name: Config name for the service instance
+            timeout_sec: Request timeout (default 10.0)
+            max_retries: Max retry attempts (default 1)
+            retry_delay: Delay between retries (default 0)
+            **params: Additional overrides (excluding _api_url/klines_path, use .service() for that)
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'exchange/binance_client', 'BinanceClient',
+                             _api_url='https://fapi.binance.com', klines_path='/fapi/v1/klines',
+                             timeout_sec=timeout_sec, max_retries=max_retries,
+                             retry_delay=retry_delay, **params)
+
+    def cache_manager(self, name: str = 'cache_manager', max_items: int = 10000,
+                       max_bytes: int = 104857600, **params) -> 'ConfigBuilder':
+        """
+        Register a CacheManager service with sane defaults.
+
+        Args:
+            name: Config name for the service instance
+            max_items: Max cached entries (default 10000)
+            max_bytes: Max cache size in bytes (default 100MB)
+            **params: Additional overrides
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'cache', 'CacheManager',
+                             max_items=max_items, max_bytes=max_bytes, **params)
+
+    def ohlcv(self, name: str, using: list[str], ttl_1m: int = 60, ttl_5m: int = 300,
+              ttl_1h: int = 3600, ttl_1d: int = 86400, ttl_default: str = 'closest',
+              **params) -> 'ConfigBuilder':
+        """
+        Register an OHLCVFetcher service with sane TTL defaults.
+
+        Args:
+            name: Config name for the service instance
+            using: Service names this fetcher depends on (exchange client, cache manager)
+            ttl_1m, ttl_5m, ttl_1h, ttl_1d: Per-timeframe cache TTLs (seconds)
+            ttl_default: Fallback TTL strategy (default 'closest')
+            **params: Additional overrides
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'exchange/data_providers', 'OHLCVFetcher', using=using,
+                             ttl_1m=ttl_1m, ttl_5m=ttl_5m, ttl_1h=ttl_1h, ttl_1d=ttl_1d,
+                             ttl_default=ttl_default, **params)
+
     def build(self) -> dict:
         """
         Return the config dict, ready for Context.from_dict().

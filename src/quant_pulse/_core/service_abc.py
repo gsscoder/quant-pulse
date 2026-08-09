@@ -1,6 +1,5 @@
 import logging
 import types
-from pathlib import Path
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, List, Type
 

@@ -2,8 +2,6 @@
 Utility functions for signal handlers.
 """
 
-from typing import Tuple, Union
-
 
 def get_target_for_ohlcv_service(ohlcv_service_name: str) -> str:
     """

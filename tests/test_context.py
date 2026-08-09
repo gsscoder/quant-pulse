@@ -154,7 +154,7 @@ def test_two_contexts_do_not_share_services(test_logger):
     """Two Contexts built from the same config never share service instances."""
     cfg = (
         ConfigBuilder()
-        .service('cache_manager', 'cache', 'CacheManager', max_items=100, max_bytes=1024)
+        .cache_manager(max_items=100, max_bytes=1024)
         .signal('happy_hello', 'hello_signal', mood='happy')
         .build()
     )
@@ -196,7 +196,7 @@ def test_close_is_idempotent(test_logger):
     """Context.close() is safe to call multiple times and shuts down services."""
     cfg = (
         ConfigBuilder()
-        .service('cache_manager', 'cache', 'CacheManager', max_items=100, max_bytes=1024)
+        .cache_manager(max_items=100, max_bytes=1024)
         .signal('happy_hello', 'hello_signal', mood='happy')
         .build()
     )

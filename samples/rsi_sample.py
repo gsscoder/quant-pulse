@@ -1,11 +1,15 @@
 """Minimal usage sample: compute an RSI signal via quant_pulse."""
 
-import yaml
+from quant_pulse import Context, ConfigBuilder
 
-from quant_pulse import Context
-
-with open('config/dev.yaml') as f:
-    cfg = yaml.safe_load(f)
+cfg = (
+    ConfigBuilder()
+    .hyperliquid_client('hl_client')
+    .cache_manager()
+    .ohlcv('hl_ohlcv', using=['hl_client', 'cache_manager'])
+    .signal('rsi_hyperliquid', 'rsi_signal', ohlcv_service='hl_ohlcv')
+    .build()
+)
 
 with Context.from_dict(cfg) as ctx:
     sig = ctx.get_signal_handler('rsi_hyperliquid')
