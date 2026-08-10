@@ -156,6 +156,11 @@ class ExchangeClient(Service):
 
         self._last_request_time = time.time()
 
+    def _validate_limit(self, limit: int) -> int:
+        """Hook for exchange-specific limit policy. Default: require a positive int."""
+        if limit <= 0:
+            raise ValueError(f"Limit must be positive, got {limit}")
+        return limit
 
     def retrieve_ohlcv(
         self,
@@ -191,8 +196,7 @@ class ExchangeClient(Service):
             raise ValueError("Symbol must be a non-empty string")
         if not timeframe or not isinstance(timeframe, str):
             raise ValueError("Timeframe must be a non-empty string")
-        if limit <= 0:
-            raise ValueError(f"Limit must be positive, got {limit}")
+        limit = self._validate_limit(limit)
         if since is not None and since <= 0:
             raise ValueError(f"Since timestamp must be positive, got {since}")
 

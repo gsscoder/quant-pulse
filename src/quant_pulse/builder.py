@@ -113,6 +113,24 @@ class ConfigBuilder:
                              timeout_sec=timeout_sec, max_retries=max_retries,
                              retry_delay=retry_delay, **params)
 
+    def kraken_spot_client(self, name: str = 'kraken_spot_client', timeout_sec: float = 10.0,
+                            max_retries: int = 1, retry_delay: float = 0, **params) -> 'ConfigBuilder':
+        """
+        Register a KrakenClient service pinned to the spot API URL.
+
+        Args:
+            name: Config name for the service instance
+            timeout_sec: Request timeout (default 10.0)
+            max_retries: Max retry attempts (default 1)
+            retry_delay: Delay between retries (default 0)
+            **params: Additional overrides (excluding _api_url, use .service() for that)
+        Returns:
+            self, for chaining
+        """
+        return self.service(name, 'exchange/kraken_client', 'KrakenClient',
+                             _api_url='https://api.kraken.com', timeout_sec=timeout_sec,
+                             max_retries=max_retries, retry_delay=retry_delay, **params)
+
     def cache_manager(self, name: str = 'cache_manager', max_items: int = 10000,
                        max_bytes: int = 104857600, **params) -> 'ConfigBuilder':
         """

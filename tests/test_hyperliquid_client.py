@@ -11,7 +11,6 @@ If SDK is not installed, tests will be skipped with appropriate message.
 import unittest
 import logging
 import pytest
-import os
 
 from hyperliquid.utils import constants
 from quant_pulse.services.exchange.hyperliquid_client import HyperliquidClient
@@ -31,24 +30,7 @@ class TestHyperliquidClient(unittest.TestCase):
         self.test_logger = logging.getLogger('test')
         self.test_logger.setLevel(logging.CRITICAL)
 
-        # Probe whether the Hyperliquid SDK can initialize against the testnet.
-        # The SDK's Info.__init__ fetches live spot_meta and may raise IndexError
-        # when the testnet returns inconsistent token index data.
-        try:
-            from hyperliquid.info import Info
-            Info(base_url=constants.TESTNET_API_URL, skip_ws=True)
-        except IndexError:
-            self.skipTest(
-                "Hyperliquid testnet spot_meta is inconsistent (SDK IndexError). "
-                "Skipping integration tests."
-            )
-        except Exception:
-            pass  # Other errors (network, etc.) will surface in individual tests
-
-    @pytest.mark.skipif(
-        os.getenv('SKIP_REST', '').lower() == "true",
-        reason='Skipping because SKIP_TEST is set to true'
-    )
+    @pytest.mark.hyperliquid
     def test_initialize_hyperliquid_client_perpetuals(self):
         """Test initializing HyperliquidClient for perpetuals market"""
         config = {
@@ -62,10 +44,7 @@ class TestHyperliquidClient(unittest.TestCase):
             self.assertEqual(client.get_exchange_name(), 'Hyperliquid')
             self.assertIsNotNone(client._info_client)
 
-    @pytest.mark.skipif(
-        os.getenv('SKIP_REST', '').lower() == "true",
-        reason='Skipping because SKIP_TEST is set to true'
-    )
+    @pytest.mark.hyperliquid
     def test_retrieve_btc_perpetual_candles(self):
         """Test retrieving real BTC perpetual candles from Hyperliquid testnet"""
         config = {
@@ -115,10 +94,7 @@ class TestHyperliquidClient(unittest.TestCase):
             print(f"Latest candle: Open=${first_candle.open:,.2f}, High=${first_candle.high:,.2f}, "
                   f"Low=${first_candle.low:,.2f}, Close=${first_candle.close:,.2f}")
 
-    @pytest.mark.skipif(
-        os.getenv('SKIP_REST', '').lower() == "true",
-        reason='Skipping because SKIP_TEST is set to true'
-    )
+    @pytest.mark.hyperliquid
     def test_supported_timeframes(self):
         """Test that all supported timeframes work"""
         config = {
@@ -135,10 +111,7 @@ class TestHyperliquidClient(unittest.TestCase):
                 self.assertGreater(len(candles), 0, f"No candles returned for {timeframe}")
                 self.assertIsInstance(candles[0], OHLCV)
 
-    @pytest.mark.skipif(
-        os.getenv('SKIP_REST', '').lower() == "true",
-        reason='Skipping because SKIP_TEST is set to true'
-    )
+    @pytest.mark.hyperliquid
     def test_symbol_passthrough(self):
         """Test that symbols are passed through to API as-is"""
         config = {
@@ -153,10 +126,7 @@ class TestHyperliquidClient(unittest.TestCase):
             candles = client.retrieve_ohlcv("BTC", "1h", limit=1)
             self.assertGreater(len(candles), 0)
 
-    @pytest.mark.skipif(
-        os.getenv('SKIP_REST', '').lower() == "true",
-        reason='Skipping because SKIP_TEST is set to true'
-    )
+    @pytest.mark.hyperliquid
     def test_retrieve_eth_perpetual(self):
         """Test retrieving ETH perpetual candles"""
         config = {
@@ -173,6 +143,7 @@ class TestHyperliquidClient(unittest.TestCase):
             self.assertEqual(candles[0].symbol, "ETH")
             self.assertIsInstance(candles[0], OHLCV)
 
+    @pytest.mark.hyperliquid
     def test_limit_enforcement(self):
         """Test that limit parameter is enforced (max 500)"""
         config = {
