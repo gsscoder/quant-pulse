@@ -117,23 +117,24 @@ class KrakenClient(ExchangeClient):
         Hook for Kraken-specific limit policy.
 
         Kraken's OHLC endpoint has no server-side limit/count parameter - it
-        just returns its own fixed recent window (~720 candles). An explicit
-        candle count therefore cannot be honored.
+        always returns its own fixed recent window (~720 candles). Any
+        explicit candle count is honored client-side instead: the full
+        window is fetched and then sliced to the most recent `limit`
+        candles in `_retrieve_ohlcv_impl` (or returned unsliced when
+        `limit == -1`, the "no constraint" sentinel).
 
         Args:
             limit: Requested limit (-1 means "no constraint requested")
 
         Returns:
-            The limit unchanged, if it is a valid no-constraint sentinel
+            The limit unchanged, if positive or the -1 sentinel
 
         Raises:
-            ExchangeError: If limit is an explicit value Kraken cannot honor
+            ExchangeError: If limit is 0 or negative and not the -1 sentinel
         """
-        if limit not in (-1, 500):
+        if limit != -1 and limit <= 0:
             raise ExchangeError(
-                f"Kraken cannot honor an explicit candle count (got limit={limit}). "
-                f"Kraken's OHLC endpoint returns a fixed recent window and has no "
-                f"limit/count parameter. Pass limit=-1 or omit it."
+                f"Limit must be a positive int or -1 (no constraint), got {limit}"
             )
         return limit
 
@@ -150,7 +151,8 @@ class KrakenClient(ExchangeClient):
         Args:
             symbol: Trading pair (e.g., 'spot:XBT/USD', 'XBT/USD', or 'XBTUSD')
             timeframe: Timeframe string (e.g., '1m', '1h', '1d')
-            limit: Ignored - Kraken has no limit/count parameter (see _validate_limit)
+            limit: Candle count to return, sliced client-side to the most
+                recent `limit` candles; -1 returns Kraken's full window
             since: Start time in milliseconds (optional)
 
         Returns:
@@ -170,7 +172,8 @@ class KrakenClient(ExchangeClient):
             )
 
         # Build request parameters. Kraken has no limit/count parameter, so
-        # `limit` is deliberately not sent and the response is not sliced.
+        # `limit` is not sent to the API - the full window is requested and
+        # sliced to the most recent `limit` candles after parsing instead.
         params = {
             'pair': kraken_symbol,
             'interval': self.TIMEFRAME_MAP[timeframe],
@@ -198,8 +201,15 @@ class KrakenClient(ExchangeClient):
         except ValueError as e:
             raise ExchangeError(f"Invalid JSON response: {e}")
 
-        # Transform Kraken response to OHLCV objects
-        return self._parse_kraken_candles(raw_data, symbol)
+        # Transform Kraken response to OHLCV objects, oldest to newest
+        candles = self._parse_kraken_candles(raw_data, symbol)
+
+        # Kraken has no server-side limit/count param: slice to the most
+        # recent `limit` candles here. -1 is the "no constraint" sentinel.
+        if limit != -1:
+            candles = candles[-limit:]
+
+        return candles
 
     def _parse_kraken_candles(self, raw_data: dict, symbol: str) -> List[OHLCV]:
         """
