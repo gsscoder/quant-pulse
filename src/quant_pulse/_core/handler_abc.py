@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 # Import metadata types - handle both relative and absolute imports
 try:
-    from .metadata import HandlerMetadata
+    from .metadata import HandlerMetadata, HandlerDescriptor
 except ImportError:
-    from quant_pulse._core.metadata import HandlerMetadata
+    from quant_pulse._core.metadata import HandlerMetadata, HandlerDescriptor
 
 
 class OutcomeError(Enum):
@@ -242,6 +242,33 @@ class SignalHandler(ABC):
             return []
         """
         return []
+
+    def get_descriptor(self) -> HandlerDescriptor:
+        """
+        Return a generic, protocol-agnostic description of what this handler's
+        operations accept and what they return.
+
+        Default implementation derives a thin descriptor from generate_input():
+        - tells: first line of the handler's class docstring (empty string if none)
+        - ops: {signal_op: {param: {'default': value}, ...}, ...} built from each
+          HandlerInput's request dict returned by generate_input()
+        - returns: empty dict (not yet documented at this level)
+
+        Override this method to provide a richer, hand-authored descriptor.
+
+        Returns:
+            HandlerDescriptor with tells, ops, and returns
+        """
+        tells = (self.__doc__ or "").strip().split("\n")[0]
+
+        ops: dict[str, dict] = {}
+        for handler_input in self.generate_input():
+            request = handler_input.request or {}
+            ops[handler_input.signal_op] = {
+                param: {'default': value} for param, value in request.items()
+            }
+
+        return HandlerDescriptor(tells=tells, ops=ops, returns={})
 
     @abstractmethod
     def _validate_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Optional[Outcome]:

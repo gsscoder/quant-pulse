@@ -15,6 +15,7 @@ Example request:
 """
 
 from quant_pulse._core.handler_abc import Outcome, SignalHandler, HandlerInput
+from quant_pulse._core.metadata import HandlerDescriptor
 import logging
 from typing import Optional, List, TYPE_CHECKING
 import numpy as np
@@ -80,6 +81,28 @@ class RSISignal(SignalHandler):
                 request=request
             )
         ]
+
+    def get_descriptor(self) -> HandlerDescriptor:
+        """Return a hand-authored descriptor reflecting the real _validate_impl rules."""
+        return HandlerDescriptor(
+            tells="How overbought or oversold a market is, via momentum on recent closes",
+            ops={
+                'compute_rsi': {
+                    'period': {
+                        'type': 'int', 'default': 14, 'min': 1, 'required': True
+                    },
+                    'timeframe': {
+                        'type': 'str', 'default': '1h', 'required': True
+                    },
+                }
+            },
+            returns={
+                'symbol': 'Target symbol the RSI was computed for',
+                'latest_rsi': 'Most recent RSI value (0-100)',
+                'rsi': 'List of RSI values over the lookback window, oldest to newest',
+                'regime': "Classification of latest_rsi: 'overbought' (>=70), 'oversold' (<=30), or 'neutral'",
+            },
+        )
 
     def _validate_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Optional[Outcome]:
         """

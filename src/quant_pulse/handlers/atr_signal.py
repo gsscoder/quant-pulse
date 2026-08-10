@@ -21,6 +21,7 @@ Example request:
 """
 
 from quant_pulse._core.handler_abc import Outcome, SignalHandler, HandlerInput
+from quant_pulse._core.metadata import HandlerDescriptor
 from quant_pulse.services.exchange.data_providers import OHLCVFetcher
 import logging
 from typing import Optional, List, Type, Union, TYPE_CHECKING
@@ -92,6 +93,26 @@ class ATRSignal(SignalHandler):
                 request=request
             )
         ]
+
+    def get_descriptor(self) -> HandlerDescriptor:
+        """Return a hand-authored descriptor reflecting the real _validate_impl rules."""
+        return HandlerDescriptor(
+            tells="How volatile a market currently is, measured as the average true range of recent candles",
+            ops={
+                'compute_atr': {
+                    'period': {
+                        'type': 'int', 'default': 14, 'min': 1, 'required': True
+                    },
+                    'timeframe': {
+                        'type': 'str', 'default': '1h', 'required': True
+                    },
+                }
+            },
+            returns={
+                'atr': 'List of ATR values over the lookback window, oldest to newest',
+                'latest_atr': 'Most recent ATR value (absolute price units)',
+            },
+        )
 
     def _validate_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Optional[Outcome]:
         """

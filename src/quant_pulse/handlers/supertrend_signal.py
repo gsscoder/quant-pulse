@@ -21,6 +21,7 @@ Example request:
 """
 
 from quant_pulse._core.handler_abc import Outcome, SignalHandler, HandlerInput
+from quant_pulse._core.metadata import HandlerDescriptor
 from quant_pulse.services.exchange.data_providers import OHLCVFetcher
 import logging
 from typing import Optional, List, Type, Union, TYPE_CHECKING
@@ -99,6 +100,42 @@ class SupertrendSignal(SignalHandler):
                 request=request
             )
         ]
+
+    def get_descriptor(self) -> HandlerDescriptor:
+        """
+        Return a hand-authored descriptor reflecting the real _validate_impl rules.
+
+        Note: Supertrend composes ATRSignal internally (it calls the configured
+        atr_signal profile's compute_signal('compute_atr', ...) to source its ATR
+        array) but that is an internal implementation detail. This descriptor only
+        describes Supertrend's own public contract: the params it accepts
+        (atr_period/multiplier/timeframe) and the fields it itself returns.
+        """
+        return HandlerDescriptor(
+            tells="Which direction the trend is in and where the volatility-adjusted stop/flip bands sit",
+            ops={
+                'compute_supertrend': {
+                    'atr_period': {
+                        'type': 'int', 'default': 10, 'min': 1, 'required': True
+                    },
+                    'multiplier': {
+                        'type': 'float', 'default': 3.0, 'min': 0, 'required': True
+                    },
+                    'timeframe': {
+                        'type': 'str', 'default': '1h', 'required': True
+                    },
+                }
+            },
+            returns={
+                'trend': "Current trend direction: 'uptrend' or 'downtrend'",
+                'supertrend': 'Latest Supertrend line value (the active band price for the current trend)',
+                'upper_band': 'Latest final upper band value',
+                'lower_band': 'Latest final lower band value',
+                'close': 'Latest close price used in the calculation',
+                'atr_period': 'ATR lookback period used for this computation, echoed back',
+                'multiplier': 'ATR multiplier used to widen the bands, echoed back',
+            },
+        )
 
     def _validate_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Optional[Outcome]:
         """

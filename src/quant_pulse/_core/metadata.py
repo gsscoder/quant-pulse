@@ -28,6 +28,27 @@ class ModuleMetadata(TypedDict):
 class HandlerMetadata(ModuleMetadata):
     pass
 
+
+class HandlerDescriptor(TypedDict):
+    """
+    Generic introspection contract for signal handlers.
+
+    Describes what a handler's operations accept and what they return, without
+    coupling to any external protocol (e.g. JSON Schema, MCP types). Consumers
+    can use this to build their own protocol-specific representations.
+
+    Fields:
+        tells: One-line statement of what this signal semantically tells you
+        ops: Mapping of signal_op name -> mapping of param name -> spec
+            (e.g. {'analyze': {'period': {'default': 14}}})
+        returns: Mapping of result field name -> one-line meaning
+            (may be empty if not yet documented)
+    """
+    tells: str
+    ops: dict[str, dict]
+    returns: dict[str, str]
+
+
 class HasMetadata(Protocol):
     """
     Protocol for components with discoverable metadata.
@@ -95,5 +116,42 @@ class MetadataValidator:
                 f"Invalid author: must not contain spaces and be 1-100 chars, "
                 f"got '{metadata['author']}'"
             )
+
+        return True, ""
+
+    @classmethod
+    def validate_descriptor(cls, descriptor: HandlerDescriptor) -> tuple[bool, str]:
+        """
+        Validate handler descriptor format.
+
+        Args:
+            descriptor: Descriptor dictionary to validate
+
+        Returns:
+            Tuple of (is_valid, error_message)
+            If valid, error_message is empty string
+        """
+        # Check all required fields present
+        required_fields = {'tells', 'ops', 'returns'}
+        missing = required_fields - descriptor.keys()
+        if missing:
+            return False, f"Missing required fields: {', '.join(sorted(missing))}"
+
+        # Validate tells is a string
+        if not isinstance(descriptor['tells'], str):
+            return False, f"Invalid tells: must be a string, got {type(descriptor['tells']).__name__}"
+
+        # Validate ops is a dict of dicts
+        if not isinstance(descriptor['ops'], dict):
+            return False, f"Invalid ops: must be a dict, got {type(descriptor['ops']).__name__}"
+        for op_name, op_spec in descriptor['ops'].items():
+            if not isinstance(op_spec, dict):
+                return False, (
+                    f"Invalid ops['{op_name}']: must be a dict, got {type(op_spec).__name__}"
+                )
+
+        # Validate returns is a dict
+        if not isinstance(descriptor['returns'], dict):
+            return False, f"Invalid returns: must be a dict, got {type(descriptor['returns']).__name__}"
 
         return True, ""
