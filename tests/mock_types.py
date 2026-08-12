@@ -14,6 +14,29 @@ from quant_pulse._core.service_abc import Service
 
 
 # =============================================================================
+# Mock HTTP response
+# =============================================================================
+
+class MockResponse:
+    """
+    Minimal stand-in for a `requests.Response`, for monkeypatching a
+    client's `self._session.get` in exchange-client unit tests.
+    """
+
+    def __init__(self, json_data, status_code: int = 200):
+        self._json_data = json_data
+        self.status_code = status_code
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            import requests
+            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._json_data
+
+
+# =============================================================================
 # Dummy Services
 # =============================================================================
 

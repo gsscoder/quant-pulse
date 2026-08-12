@@ -128,6 +128,105 @@ class BinanceClient(ExchangeClient):
 
         return symbol
 
+    def _ticker_24hr_path(self) -> str:
+        """
+        Derive the ticker/24hr endpoint path from this client's klines_path.
+
+        Mirrors klines_path's own prefix rather than adding a second
+        required config key: /api/v3/klines -> /api/v3/ticker/24hr (Spot),
+        /fapi/v1/klines -> /fapi/v1/ticker/24hr (USDT-M), /dapi/v1/klines ->
+        /dapi/v1/ticker/24hr (Coin-M).
+
+        Returns:
+            The ticker/24hr path for this client's market type.
+        """
+        klines_path = self.config['klines_path']
+        prefix = klines_path.rsplit('/klines', 1)[0]
+        return f"{prefix}/ticker/24hr"
+
+    def _list_markets_impl(self, quote: Optional[str]) -> List[dict]:
+        """
+        List tradeable Binance markets ranked by 24h quote volume.
+
+        Uses GET {ticker/24hr path} with no `symbol` param to fetch all
+        symbols in one call. Each entry's `quoteVolume` is already
+        denominated in the market's quote asset - no computation needed
+        (unlike Kraken, which requires deriving it from base volume * VWAP).
+
+        This endpoint has no base/quote decomposition, so quote filtering is
+        a best-effort suffix match on `symbol` (e.g. quote='USDT' matches
+        'BTCUSDT'). This is an approximation: it can't distinguish a quote
+        asset from a base asset whose name happens to share the same
+        suffix. The returned 'quote' field is simply the filter value that
+        matched (or, when no filter is given, omitted - Binance's ticker
+        response doesn't decompose symbols into base/quote at all).
+
+        Args:
+            quote: If given, only symbols ending with this string are
+                returned (best-effort suffix match, see above).
+
+        Returns:
+            List of {'symbol', 'quote_volume_24h', 'quote'} dicts, sorted
+            descending by quote_volume_24h. When `quote` is None, 'quote'
+            is None on every entry (Binance's ticker/24hr response has no
+            separate quote-asset field to report). 'symbol' is Binance's
+            flat form (e.g. 'BTCUSDT') - the same form _normalize_symbol
+            accepts unchanged for retrieve_ohlcv.
+
+        Raises:
+            ExchangeError: If the API request fails or the response is invalid.
+        """
+        url = f"{self.config['_api_url']}{self._ticker_24hr_path()}"
+
+        try:
+            response = self._session.get(
+                url,
+                timeout=self.config['timeout_sec']
+            )
+            response.raise_for_status()
+            raw_data = response.json()
+
+        except requests.exceptions.Timeout:
+            raise ExchangeError(f"Request timeout after {self.config['timeout_sec']}s")
+        except requests.exceptions.RequestException as e:
+            raise ExchangeError(f"API request failed: {e}")
+        except ValueError as e:
+            raise ExchangeError(f"Invalid JSON response: {e}")
+
+        if not isinstance(raw_data, list):
+            raise ExchangeError(f"Expected list response, got {type(raw_data)}")
+
+        markets = []
+        for idx, entry in enumerate(raw_data):
+            try:
+                if not isinstance(entry, dict):
+                    self.logger.warning(f"Skipping invalid ticker at index {idx}: not a dict")
+                    continue
+
+                symbol = entry['symbol']
+                quote_volume_24h = float(entry['quoteVolume'])
+
+                if quote is not None and not symbol.endswith(quote):
+                    continue
+
+                markets.append({
+                    'symbol': symbol,
+                    'quote_volume_24h': quote_volume_24h,
+                    'quote': quote,
+                })
+
+            except (KeyError, TypeError, ValueError) as e:
+                self.logger.warning(f"Skipping invalid ticker at index {idx}: {e}")
+                continue
+
+        if not markets and raw_data and quote is None:
+            raise ExchangeError(
+                f"Failed to parse any valid markets from {len(raw_data)} tickers"
+            )
+
+        markets.sort(key=lambda m: m['quote_volume_24h'], reverse=True)
+        return markets
+
     def _retrieve_ohlcv_impl(
         self,
         symbol: str,

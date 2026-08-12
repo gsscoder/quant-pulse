@@ -18,6 +18,8 @@ class MockExchangeClient(ExchangeClient):
         super().__init__(config, parent_logger)
         self.call_count = 0
         self.should_fail_times = 0
+        self.list_markets_call_count = 0
+        self.list_markets_should_fail_times = 0
 
     def get_metadata(self):
         return {
@@ -58,6 +60,22 @@ class MockExchangeClient(ExchangeClient):
             )
             for i in range(min(limit, 10))
         ]
+
+    def _list_markets_impl(self, quote: Optional[str]) -> List[dict]:
+        """Mock implementation that can simulate failures and returns market dicts"""
+        self.list_markets_call_count += 1
+
+        # Simulate failures for testing retry logic
+        if self.list_markets_call_count <= self.list_markets_should_fail_times:
+            raise Exception(f"Mock failure {self.list_markets_call_count}")
+
+        markets = [
+            {'symbol': 'BTC/USDT', 'quote_volume_24h': 100.0, 'quote': 'USDT'},
+            {'symbol': 'ETH/USDT', 'quote_volume_24h': 50.0, 'quote': 'USDT'},
+        ]
+        if quote is not None:
+            markets = [m for m in markets if m['quote'] == quote]
+        return markets
 
 
 class TestExchangeClient(unittest.TestCase):
@@ -191,6 +209,64 @@ class TestExchangeClient(unittest.TestCase):
 
         # Should be fast (no rate limiting)
         self.assertLess(elapsed, 0.1)
+
+    def test_list_markets_success(self):
+        """Test successful market listing"""
+        config = {
+            '_api_url': 'https://testnet.mock.exchange.com',
+        }
+        client = MockExchangeClient(config, self.test_logger)
+
+        markets = client.list_markets()
+
+        self.assertEqual(len(markets), 2)
+        self.assertEqual(client.list_markets_call_count, 1)
+
+    def test_list_markets_with_retry_success(self):
+        """Test retry logic succeeds after failures"""
+        config = {
+            '_api_url': 'https://testnet.mock.exchange.com',
+            'max_retries': 3,
+            'retry_delay': 0.1
+        }
+        client = MockExchangeClient(config, self.test_logger)
+        client.list_markets_should_fail_times = 2  # Fail first 2 attempts
+
+        markets = client.list_markets()
+
+        self.assertEqual(len(markets), 2)
+        self.assertEqual(client.list_markets_call_count, 3)  # Failed twice, succeeded on 3rd
+
+    def test_list_markets_retry_exhausted(self):
+        """Test all retry attempts exhausted"""
+        config = {
+            '_api_url': 'https://testnet.mock.exchange.com',
+            'max_retries': 3,
+            'retry_delay': 0.1
+        }
+        client = MockExchangeClient(config, self.test_logger)
+        client.list_markets_should_fail_times = 10  # Fail all attempts
+
+        with self.assertRaises(ExchangeError) as context:
+            client.list_markets()
+
+        self.assertIn("after 3 attempts", str(context.exception))
+        self.assertEqual(client.list_markets_call_count, 3)
+
+    def test_list_markets_quote_filter(self):
+        """Test that the quote filter is passed through to the implementation"""
+        config = {
+            '_api_url': 'https://testnet.mock.exchange.com',
+        }
+        client = MockExchangeClient(config, self.test_logger)
+
+        markets = client.list_markets(quote='USDT')
+
+        self.assertEqual(len(markets), 2)
+        self.assertTrue(all(m['quote'] == 'USDT' for m in markets))
+
+        markets = client.list_markets(quote='ZUSD')
+        self.assertEqual(markets, [])
 
     def test_ohlcv_validation(self):
         """Test OHLCV data model validation"""

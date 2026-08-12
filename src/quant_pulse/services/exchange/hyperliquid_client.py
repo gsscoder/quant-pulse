@@ -77,6 +77,78 @@ class HyperliquidClient(ExchangeClient):
             'author': 'koder0x'
         }
 
+    def _list_markets_impl(self, quote: Optional[str]) -> List[dict]:
+        """
+        List tradeable Hyperliquid perpetual markets ranked by 24h notional volume.
+
+        Perps only, no quote-asset concept: coin names like 'BTC', 'ETH'
+        with USD-notional implicit. Uses Info.meta_and_asset_ctxs(), which
+        returns a [meta, asset_ctxs] pair where meta['universe'][i] and
+        asset_ctxs[i] describe the same asset by position; 'dayNtlVlm' is
+        the 24h notional volume in USD.
+
+        Args:
+            quote: Since Hyperliquid perps have no quote asset other than
+                implicit USD notional, any value other than 'USD'
+                (case-insensitive) or None matches nothing.
+
+        Returns:
+            List of {'symbol', 'quote_volume_24h', 'quote'} dicts, sorted
+            descending by quote_volume_24h. 'symbol' is the coin name
+            (e.g. 'BTC') - the same form _retrieve_ohlcv_impl accepts
+            unchanged. 'quote' is always 'USD'. Empty list if `quote` is
+            given and isn't 'USD' (case-insensitive).
+
+        Raises:
+            ExchangeError: If the API request fails or the response is invalid.
+        """
+        if quote is not None and quote.upper() != 'USD':
+            return []
+
+        try:
+            meta_and_ctxs = self._info_client.meta_and_asset_ctxs()
+
+            if meta_and_ctxs is None:
+                raise ExchangeError("API returned None")
+
+        except AttributeError as e:
+            raise ExchangeError(f"Hyperliquid SDK error: {e}")
+        except Exception as e:
+            raise ExchangeError(f"API request failed: {e}")
+
+        if not isinstance(meta_and_ctxs, list) or len(meta_and_ctxs) < 2:
+            raise ExchangeError(f"Expected [meta, asset_ctxs] response, got {meta_and_ctxs!r}")
+
+        meta, asset_ctxs = meta_and_ctxs[0], meta_and_ctxs[1]
+        universe = meta.get('universe', []) if isinstance(meta, dict) else []
+
+        if not isinstance(asset_ctxs, list):
+            raise ExchangeError(f"Expected list of asset contexts, got {type(asset_ctxs)}")
+
+        markets = []
+        for idx, (asset, ctx) in enumerate(zip(universe, asset_ctxs)):
+            try:
+                name = asset['name']
+                quote_volume_24h = float(ctx['dayNtlVlm'])
+
+                markets.append({
+                    'symbol': name,
+                    'quote_volume_24h': quote_volume_24h,
+                    'quote': 'USD',
+                })
+
+            except (KeyError, TypeError, ValueError) as e:
+                self.logger.warning(f"Skipping invalid asset at index {idx}: {e}")
+                continue
+
+        if not markets and universe:
+            raise ExchangeError(
+                f"Failed to parse any valid markets from {len(universe)} assets"
+            )
+
+        markets.sort(key=lambda m: m['quote_volume_24h'], reverse=True)
+        return markets
+
     def _retrieve_ohlcv_impl(
         self,
         symbol: str,

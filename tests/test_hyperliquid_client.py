@@ -10,11 +10,12 @@ If SDK is not installed, tests will be skipped with appropriate message.
 
 import unittest
 import logging
+from unittest.mock import MagicMock
 import pytest
 
 from hyperliquid.utils import constants
 from quant_pulse.services.exchange.hyperliquid_client import HyperliquidClient
-from quant_pulse.services.exchange.abstractions import OHLCV
+from quant_pulse.services.exchange.abstractions import OHLCV, ExchangeError
 
 
 class TestHyperliquidClient(unittest.TestCase):
@@ -158,6 +159,79 @@ class TestHyperliquidClient(unittest.TestCase):
             candles = client.retrieve_ohlcv("BTC", "1h", limit=1000)
             # Should return at most ~500 candles (allow some margin for API behavior)
             self.assertLessEqual(len(candles), 510)
+
+class TestHyperliquidClientListMarkets(unittest.TestCase):
+    """Unit tests for HyperliquidClient.list_markets() using a mocked Info client"""
+
+    META_AND_ASSET_CTXS_RESPONSE = [
+        {
+            'universe': [
+                {'name': 'BTC', 'szDecimals': 5, 'maxLeverage': 50, 'onlyIsolated': False},
+                {'name': 'ETH', 'szDecimals': 4, 'maxLeverage': 50, 'onlyIsolated': False},
+            ]
+        },
+        [
+            {'dayNtlVlm': '10200000.0'},
+            {'dayNtlVlm': '6200000.0'},
+        ]
+    ]
+
+    def setUp(self):
+        """Set up test fixtures"""
+        logging.getLogger('exchange.hyperliquidclient').setLevel(logging.CRITICAL)
+        logging.getLogger('context.service').setLevel(logging.CRITICAL)
+
+        self.test_logger = logging.getLogger('test')
+        self.test_logger.setLevel(logging.CRITICAL)
+
+        config = {
+            '_api_url': constants.TESTNET_API_URL,
+            'timeout_sec': 10.0,
+            'max_retries': 1,
+            'retry_delay': 0,
+        }
+        self.client = HyperliquidClient(config, self.test_logger)
+
+    def test_list_markets_sorted_by_volume_desc(self):
+        """Markets are returned sorted descending by quote_volume_24h"""
+        self.client._info_client.meta_and_asset_ctxs = MagicMock(
+            return_value=self.META_AND_ASSET_CTXS_RESPONSE
+        )
+
+        markets = self.client.list_markets()
+
+        self.assertEqual(len(markets), 2)
+        symbols = [m['symbol'] for m in markets]
+        self.assertEqual(symbols, ['BTC', 'ETH'])
+        self.assertEqual(markets[0]['quote_volume_24h'], 10200000.0)
+        self.assertEqual(markets[0]['quote'], 'USD')
+
+    def test_list_markets_quote_filter(self):
+        """quote='USD' (or None) returns markets; any other quote returns empty"""
+        self.client._info_client.meta_and_asset_ctxs = MagicMock(
+            return_value=self.META_AND_ASSET_CTXS_RESPONSE
+        )
+
+        markets = self.client.list_markets(quote='usd')
+        self.assertEqual(len(markets), 2)
+
+        markets = self.client.list_markets(quote='EUR')
+        self.assertEqual(markets, [])
+
+    def test_list_markets_symbol_round_trips_to_retrieve_ohlcv_symbol_handling(self):
+        """Every returned symbol must be accepted by this instance's symbol handling"""
+        self.client._info_client.meta_and_asset_ctxs = MagicMock(
+            return_value=self.META_AND_ASSET_CTXS_RESPONSE
+        )
+
+        markets = self.client.list_markets()
+
+        self.assertGreater(len(markets), 0)
+        for market in markets:
+            # Hyperliquid passes symbols through as-is - must not raise
+            self.assertIsInstance(market['symbol'], str)
+            self.assertTrue(market['symbol'])
+
 
 if __name__ == '__main__':
     unittest.main()

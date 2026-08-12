@@ -41,6 +41,15 @@ class KrakenClient(ExchangeClient):
     # Kraken spot has exactly one OHLC endpoint - no market variants
     OHLC_PATH = '/0/public/OHLC'
 
+    # Kraken public endpoints used by list_markets()
+    ASSET_PAIRS_PATH = '/0/public/AssetPairs'
+    TICKER_PATH = '/0/public/Ticker'
+
+    # Ticker's `pair` query param is comma-joined pair names in a single URL;
+    # batch requests to keep URLs a reasonable length rather than sending
+    # hundreds of pairs (and their commas) in one query string.
+    TICKER_BATCH_SIZE = 75
+
     def __init__(self, config: dict, parent_logger, injected_deps: Dict[Type['Service'], 'Service'] = None):
         """
         Initialize Kraken client.
@@ -290,6 +299,159 @@ class KrakenClient(ExchangeClient):
             )
 
         return candles
+
+    def _list_markets_impl(self, quote: Optional[str]) -> List[dict]:
+        """
+        List tradeable Kraken markets ranked by 24h quote volume.
+
+        Two-step public API dance: AssetPairs gives the tradeable universe
+        (pair key -> wsname/quote), Ticker gives the volume/vwap needed to
+        derive quote_volume_24h. Ticker's 'v' is base-asset volume and 'p'
+        is VWAP, both as [today, last_24h] pairs; quote_volume_24h is
+        v[1] * p[1].
+
+        Args:
+            quote: If given, only Kraken pairs whose native 'quote' field
+                matches exactly are queried and returned. Cuts down on
+                Ticker request volume by filtering before that call.
+
+        Returns:
+            List of {'symbol', 'quote_volume_24h', 'quote'} dicts, sorted
+            descending by quote_volume_24h. 'symbol' is the pair's wsname
+            (e.g. 'XBT/USD') - a form _normalize_symbol accepts unchanged
+            for retrieve_ohlcv.
+
+        Raises:
+            ExchangeError: If an API request fails or a response is invalid.
+        """
+        pairs = self._fetch_asset_pairs(quote)
+        if not pairs:
+            return []
+
+        volumes = self._fetch_ticker_volumes(list(pairs.keys()))
+
+        markets = []
+        for pair_key, info in pairs.items():
+            quote_volume_24h = volumes.get(pair_key)
+            if quote_volume_24h is None:
+                continue
+            markets.append({
+                'symbol': info['wsname'],
+                'quote_volume_24h': quote_volume_24h,
+                'quote': info['quote'],
+            })
+
+        markets.sort(key=lambda m: m['quote_volume_24h'], reverse=True)
+        return markets
+
+    def _fetch_asset_pairs(self, quote: Optional[str]) -> Dict[str, dict]:
+        """
+        Fetch Kraken's tradeable asset pairs, optionally pre-filtered by quote.
+
+        Args:
+            quote: If given, skip pairs whose native 'quote' field doesn't
+                match this value exactly.
+
+        Returns:
+            Dict of pair_key -> {'wsname', 'quote', 'altname'}. Pairs
+            missing a 'wsname' or 'quote' are skipped (non-tradeable/dark
+            pairs have no wsname).
+
+        Raises:
+            ExchangeError: If the API request fails or the response is invalid.
+        """
+        url = f"{self.config['_api_url']}{self.ASSET_PAIRS_PATH}"
+
+        try:
+            response = self._session.get(url, timeout=self.config['timeout_sec'])
+            response.raise_for_status()
+            raw_data = response.json()
+
+        except requests.exceptions.Timeout:
+            raise ExchangeError(f"Request timeout after {self.config['timeout_sec']}s")
+        except requests.exceptions.RequestException as e:
+            raise ExchangeError(f"API request failed: {e}")
+        except ValueError as e:
+            raise ExchangeError(f"Invalid JSON response: {e}")
+
+        if raw_data.get('error'):
+            raise ExchangeError(f"Kraken API error: {raw_data['error']}")
+
+        result = raw_data.get('result', {})
+
+        pairs: Dict[str, dict] = {}
+        for pair_key, info in result.items():
+            if not isinstance(info, dict):
+                continue
+            wsname = info.get('wsname')
+            pair_quote = info.get('quote')
+            if not wsname or not pair_quote:
+                continue
+            if quote is not None and pair_quote != quote:
+                continue
+            pairs[pair_key] = {
+                'wsname': wsname,
+                'quote': pair_quote,
+                'altname': info.get('altname'),
+            }
+
+        return pairs
+
+    def _fetch_ticker_volumes(self, pair_keys: List[str]) -> Dict[str, float]:
+        """
+        Fetch 24h quote-asset volume per pair from Kraken's Ticker endpoint.
+
+        Batches pair keys into TICKER_BATCH_SIZE-sized chunks per request to
+        keep the comma-joined `pair` query param a reasonable length.
+
+        Args:
+            pair_keys: Kraken pair keys (AssetPairs result keys) to query.
+
+        Returns:
+            Dict of pair_key -> quote_volume_24h (v[1] * p[1]). Pairs the
+            Ticker response entry can't be parsed for are omitted.
+
+        Raises:
+            ExchangeError: If a batch request fails or a response is invalid.
+        """
+        volumes: Dict[str, float] = {}
+        url = f"{self.config['_api_url']}{self.TICKER_PATH}"
+
+        for i in range(0, len(pair_keys), self.TICKER_BATCH_SIZE):
+            batch = pair_keys[i:i + self.TICKER_BATCH_SIZE]
+            params = {'pair': ','.join(batch)}
+
+            try:
+                response = self._session.get(
+                    url,
+                    params=params,
+                    timeout=self.config['timeout_sec']
+                )
+                response.raise_for_status()
+                raw_data = response.json()
+
+            except requests.exceptions.Timeout:
+                raise ExchangeError(f"Request timeout after {self.config['timeout_sec']}s")
+            except requests.exceptions.RequestException as e:
+                raise ExchangeError(f"API request failed: {e}")
+            except ValueError as e:
+                raise ExchangeError(f"Invalid JSON response: {e}")
+
+            if raw_data.get('error'):
+                raise ExchangeError(f"Kraken API error: {raw_data['error']}")
+
+            result = raw_data.get('result', {})
+
+            for pair_key, ticker in result.items():
+                try:
+                    volume_24h = float(ticker['v'][1])
+                    vwap_24h = float(ticker['p'][1])
+                    volumes[pair_key] = volume_24h * vwap_24h
+                except (KeyError, IndexError, TypeError, ValueError) as e:
+                    self.logger.warning(f"Skipping ticker for {pair_key}: {e}")
+                    continue
+
+        return volumes
 
     def __enter__(self):
         """Enter context manager"""

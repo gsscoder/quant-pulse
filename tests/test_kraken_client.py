@@ -5,10 +5,12 @@ Tests actual API calls to Kraken's public REST endpoint.
 
 import unittest
 import logging
+from unittest.mock import MagicMock
 import pytest
 
 from quant_pulse.services.exchange.kraken_client import KrakenClient
 from quant_pulse.services.exchange.abstractions import OHLCV, ExchangeError
+from mock_types import MockResponse
 
 
 class TestKrakenClient(unittest.TestCase):
@@ -105,6 +107,94 @@ class TestKrakenClient(unittest.TestCase):
                 limit=5,
                 disable_retries=True
             )
+
+
+class TestKrakenClientListMarkets(unittest.TestCase):
+    """Unit tests for KrakenClient.list_markets() using a mocked session"""
+
+    ASSET_PAIRS_RESPONSE = {
+        'error': [],
+        'result': {
+            'XXBTZUSD': {'altname': 'XBTUSD', 'wsname': 'XBT/USD', 'quote': 'ZUSD'},
+            'XETHZUSD': {'altname': 'ETHUSD', 'wsname': 'ETH/USD', 'quote': 'ZUSD'},
+            'XXBTZEUR': {'altname': 'XBTEUR', 'wsname': 'XBT/EUR', 'quote': 'ZEUR'},
+        }
+    }
+
+    TICKER_RESPONSE = {
+        'error': [],
+        'result': {
+            # v: [today_vol, 24h_vol] (base asset), p: [today_vwap, 24h_vwap]
+            'XXBTZUSD': {'v': ['100', '200'], 'p': ['50000', '51000']},  # 200*51000 = 10,200,000
+            'XETHZUSD': {'v': ['1000', '2000'], 'p': ['3000', '3100']},  # 2000*3100 = 6,200,000
+            'XXBTZEUR': {'v': ['50', '60'], 'p': ['45000', '46000']},    # 60*46000 = 2,760,000
+        }
+    }
+
+    def setUp(self):
+        """Set up test fixtures"""
+        logging.getLogger('exchange.krakenclient').setLevel(logging.CRITICAL)
+        logging.getLogger('context.service').setLevel(logging.CRITICAL)
+
+        self.test_logger = logging.getLogger('test')
+        self.test_logger.setLevel(logging.CRITICAL)
+
+        config = {
+            '_api_url': 'https://api.kraken.com',
+            'timeout_sec': 10.0,
+            'max_retries': 1,
+            'retry_delay': 0,
+        }
+        self.client = KrakenClient(config, self.test_logger)
+
+    def _mock_get(self, ticker_response=None):
+        """Route mocked GETs to AssetPairs/Ticker fixture responses by path"""
+        ticker_response = ticker_response or self.TICKER_RESPONSE
+
+        def fake_get(url, params=None, timeout=None):
+            if url.endswith(KrakenClient.ASSET_PAIRS_PATH):
+                return MockResponse(self.ASSET_PAIRS_RESPONSE)
+            if url.endswith(KrakenClient.TICKER_PATH):
+                return MockResponse(ticker_response)
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        self.client._session.get = MagicMock(side_effect=fake_get)
+
+    def test_list_markets_sorted_by_volume_desc(self):
+        """Markets are returned sorted descending by quote_volume_24h"""
+        self._mock_get()
+
+        markets = self.client.list_markets()
+
+        self.assertEqual(len(markets), 3)
+        symbols = [m['symbol'] for m in markets]
+        self.assertEqual(symbols, ['XBT/USD', 'ETH/USD', 'XBT/EUR'])
+        self.assertEqual(markets[0]['quote_volume_24h'], 200 * 51000)
+        self.assertEqual(markets[0]['quote'], 'ZUSD')
+
+    def test_list_markets_quote_filter(self):
+        """The quote filter narrows results to matching native quote codes"""
+        self._mock_get()
+
+        markets = self.client.list_markets(quote='ZUSD')
+
+        self.assertEqual(len(markets), 2)
+        self.assertTrue(all(m['quote'] == 'ZUSD' for m in markets))
+        symbols = {m['symbol'] for m in markets}
+        self.assertEqual(symbols, {'XBT/USD', 'ETH/USD'})
+
+    def test_list_markets_symbol_round_trips_to_normalize_symbol(self):
+        """Every returned symbol must be accepted by this instance's _normalize_symbol"""
+        self._mock_get()
+
+        markets = self.client.list_markets()
+
+        self.assertGreater(len(markets), 0)
+        for market in markets:
+            # Must not raise
+            normalized = self.client._normalize_symbol(market['symbol'])
+            self.assertIsInstance(normalized, str)
+            self.assertTrue(normalized)
 
 
 if __name__ == '__main__':

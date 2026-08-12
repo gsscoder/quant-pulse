@@ -1,6 +1,6 @@
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import List, Optional, Type, Dict, Protocol, runtime_checkable
+from typing import Any, Callable, List, Optional, Type, Dict, Protocol, runtime_checkable
 import time
 
 # Import Service base class
@@ -162,6 +162,52 @@ class ExchangeClient(Service):
             raise ValueError(f"Limit must be positive, got {limit}")
         return limit
 
+    def _call_with_retries(self, fn: Callable[[], Any], description: str, max_attempts: int) -> Any:
+        """
+        Run fn() with retry logic and rate limiting.
+
+        Shared by retrieve_ohlcv and list_markets: enforces rate limiting
+        before each attempt, retries on any exception with a simple fixed
+        backoff, and raises ExchangeError once attempts are exhausted.
+
+        Args:
+            fn: Zero-argument callable to invoke on each attempt.
+            description: Human-readable description of the operation being
+                attempted, used in the final ExchangeError message (e.g.
+                'retrieve OHLCV for BTC/USDT 1h').
+            max_attempts: Maximum number of attempts (1 disables retries).
+
+        Returns:
+            Whatever fn() returns on success.
+
+        Raises:
+            ExchangeError: If all attempts fail.
+        """
+        last_error: Optional[Exception] = None
+
+        for attempt in range(max_attempts):
+            try:
+                # Enforce rate limiting before request
+                self._enforce_rate_limit()
+
+                return fn()
+
+            except Exception as e:
+                last_error = e
+                if attempt < max_attempts - 1:
+                    self.logger.warning(
+                        f"Attempt {attempt + 1}/{max_attempts} failed: {e}. "
+                        f"Retrying in {self.config['retry_delay']}s..."
+                    )
+                    time.sleep(self.config['retry_delay'])
+                else:
+                    self.logger.error(f"Final attempt {attempt + 1} failed: {e}")
+
+        # All retries exhausted
+        raise ExchangeError(
+            f"Failed to {description} after {max_attempts} attempts: {last_error}"
+        )
+
     def retrieve_ohlcv(
         self,
         symbol: str,
@@ -202,40 +248,16 @@ class ExchangeClient(Service):
 
         # Determine retry attempts
         max_attempts = 1 if disable_retries else self.config['max_retries']
-        last_error: Optional[Exception] = None
 
-        # Retry loop with simple backoff
-        for attempt in range(max_attempts):
-            try:
-                # Enforce rate limiting before request
-                self._enforce_rate_limit()
-
-                # Call exchange-specific implementation
-                candles = self._retrieve_ohlcv_impl(symbol, timeframe, limit, since)
-
-                self.logger.info(
-                    f"Retrieved {len(candles)} candles for {symbol} {timeframe} "
-                    f"(attempt {attempt + 1}/{max_attempts})"
-                )
-                return candles
-
-            except Exception as e:
-                last_error = e
-                if attempt < max_attempts - 1:
-                    self.logger.warning(
-                        f"Attempt {attempt + 1}/{max_attempts} failed: {e}. "
-                        f"Retrying in {self.config['retry_delay']}s..."
-                    )
-                    time.sleep(self.config['retry_delay'])
-                else:
-                    self.logger.error(f"Final attempt {attempt + 1} failed: {e}")
-
-        # All retries exhausted
-        raise ExchangeError(
-            f"Failed to retrieve OHLCV for {symbol} {timeframe} "
-            f"after {max_attempts} attempts: {last_error}"
+        candles = self._call_with_retries(
+            lambda: self._retrieve_ohlcv_impl(symbol, timeframe, limit, since),
+            description=f"retrieve OHLCV for {symbol} {timeframe}",
+            max_attempts=max_attempts
         )
-    
+
+        self.logger.info(f"Retrieved {len(candles)} candles for {symbol} {timeframe}")
+        return candles
+
     @abstractmethod
     def _retrieve_ohlcv_impl(
         self,
@@ -266,7 +288,68 @@ class ExchangeClient(Service):
             Do not handle retries or rate limiting - those are managed by retrieve_ohlcv.
         """
         pass
-    
+
+    def list_markets(self, quote: Optional[str] = None) -> List[dict]:
+        """
+        Tradeable markets, richest first: [{'symbol', 'quote_volume_24h', 'quote'}, ...].
+
+        'symbol' is venue-native: whatever this client's retrieve_ohlcv() accepts,
+        unchanged. No cross-venue symbol normalization or alias translation -
+        each subclass speaks its own venue's naming, matching _normalize_symbol's
+        existing policy for retrieve_ohlcv.
+
+        'quote' is the venue-native quote-asset code exactly as the API returns
+        it (e.g. Kraken 'ZUSD'/'USD', Binance 'USDT'). No translation across
+        venues; volumes are only comparable within one venue, not across venues
+        (different volume conventions - see subclass docstrings).
+
+        Args:
+            quote: If given, only return markets whose native 'quote' field
+                matches this string exactly (venue-native code, caller must
+                know the venue's own quote codes - no aliasing). None returns
+                every market the venue lists.
+
+        Returns:
+            List[dict]: Markets sorted descending by 'quote_volume_24h'.
+
+        Raises:
+            ExchangeError: If all retry attempts fail.
+        """
+        self.logger.debug(f"Listing markets (quote={quote})")
+
+        description = "list markets" if quote is None else f"list markets (quote={quote})"
+
+        markets = self._call_with_retries(
+            lambda: self._list_markets_impl(quote),
+            description=description,
+            max_attempts=self.config['max_retries']
+        )
+
+        self.logger.info(f"Listed {len(markets)} markets (quote={quote})")
+        return markets
+
+    @abstractmethod
+    def _list_markets_impl(self, quote: Optional[str]) -> List[dict]:
+        """
+        Exchange-specific implementation of market listing.
+
+        Subclasses must implement this to:
+        1. Make the actual API call(s) to the exchange
+        2. Parse the exchange-specific response format
+        3. Return markets sorted descending by 'quote_volume_24h'
+
+        Args:
+            quote: If given, only return markets whose native quote field
+                matches this string exactly. None returns every market.
+
+        Returns:
+            List of {'symbol', 'quote_volume_24h', 'quote'} dicts.
+
+        Note:
+            Do not handle retries or rate limiting - those are managed by list_markets.
+        """
+        pass
+
     @abstractmethod
     def get_exchange_name(self) -> str:
         """Return the name of the exchange"""
