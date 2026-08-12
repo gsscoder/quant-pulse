@@ -2,7 +2,7 @@
 
 Quant Pulse is a lightweight Python library for generating market signals on demand. It supports various targets (asset classes, markets, etc.) and signal operations through a modular architecture that allows for easy extension and customization.
 
-Current Version: **0.2.9 (alpha)**
+Current Version: **0.3.2 (alpha)**
 
 ## Core Principles
 
