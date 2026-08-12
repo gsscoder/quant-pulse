@@ -104,62 +104,6 @@ with Context.from_dict(cfg) as ctx:
 
 A runnable version of the first example is at [`samples/rsi_sample.py`](samples/rsi_sample.py). For the simplest possible no-network usage, see [`samples/hello_world.py`](samples/hello_world.py).
 
-## Configuration
-
-A `Context` is built from a config dict with two sections: `signals` (profiles bound to a handler) and `services` (infrastructure a handler can depend on).
-
-```yaml
-signals:
-  - rsi_hyperliquid:
-      _binding: rsi_signal
-      ohlcv_service: ohlcv_hyperliquid
-
-  - atr_hyperliquid:
-      _binding: atr_signal
-      ohlcv_service: ohlcv_hyperliquid
-
-  - supertrend_hyperliquid:
-      _binding: supertrend_signal
-      ohlcv_service: ohlcv_hyperliquid
-      atr_signal: atr_hyperliquid
-
-  - macd_hyperliquid:
-      _binding: macd_signal
-      ma_signal: ma_hyperliquid
-      fast_period: 12
-      slow_period: 26
-      signal_period: 9
-
-services:
-  - cache_manager:
-      _service: cache
-      _binding: CacheManager
-      max_items: 10000
-      max_bytes: 104857600
-
-  - hyperliquid_client:
-      _service: exchange/hyperliquid_client
-      _binding: HyperliquidClient
-      _api_url: https://api.hyperliquid.xyz
-      timeout_sec: 10.0
-      max_retries: 1
-      retry_delay: 0
-
-  - ohlcv_hyperliquid:
-      _service: exchange/data_providers
-      _binding: OHLCVFetcher
-      _using:
-        - hyperliquid_client
-        - cache_manager
-      ttl_1m: 60
-      ttl_5m: 300
-      ttl_1h: 3600
-      ttl_1d: 86400
-      ttl_default: closest # Auto-select nearest TTL
-```
-
-Handlers can invoke other signals as sub-components (e.g. `SupertrendSignal` calls its configured `atr_signal` profile), and declare reusable exchange/data integrations as service dependencies — wired via config, no code changes needed to add profiles or tune parameters.
-
 ## Signal Sample
 
 ```python
