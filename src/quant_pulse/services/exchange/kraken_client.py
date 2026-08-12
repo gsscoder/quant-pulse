@@ -355,7 +355,11 @@ class KrakenClient(ExchangeClient):
         Returns:
             Dict of pair_key -> {'wsname', 'quote', 'altname'}. Pairs
             missing a 'wsname' or 'quote' are skipped (non-tradeable/dark
-            pairs have no wsname).
+            pairs have no wsname). Pairs whose 'status' is not 'online'
+            (e.g. 'post_only', 'cancel_only', 'limit_only', 'reduce_only',
+            'work_in_progress') are also skipped: they are not normally
+            tradeable, and Kraken's Ticker endpoint rejects any batch
+            request containing them, which would break the whole scan.
 
         Raises:
             ExchangeError: If the API request fails or the response is invalid.
@@ -382,6 +386,8 @@ class KrakenClient(ExchangeClient):
         pairs: Dict[str, dict] = {}
         for pair_key, info in result.items():
             if not isinstance(info, dict):
+                continue
+            if info.get('status') != 'online':
                 continue
             wsname = info.get('wsname')
             pair_quote = info.get('quote')

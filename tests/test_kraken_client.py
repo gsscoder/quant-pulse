@@ -117,9 +117,22 @@ class TestKrakenClientListMarkets(unittest.TestCase):
     ASSET_PAIRS_RESPONSE = {
         'error': [],
         'result': {
-            'XXBTZUSD': {'altname': 'XBTUSD', 'wsname': 'XBT/USD', 'quote': 'ZUSD'},
-            'XETHZUSD': {'altname': 'ETHUSD', 'wsname': 'ETH/USD', 'quote': 'ZUSD'},
-            'XXBTZEUR': {'altname': 'XBTEUR', 'wsname': 'XBT/EUR', 'quote': 'ZEUR'},
+            'XXBTZUSD': {'altname': 'XBTUSD', 'wsname': 'XBT/USD', 'quote': 'ZUSD', 'status': 'online'},
+            'XETHZUSD': {'altname': 'ETHUSD', 'wsname': 'ETH/USD', 'quote': 'ZUSD', 'status': 'online'},
+            'XXBTZEUR': {'altname': 'XBTEUR', 'wsname': 'XBT/EUR', 'quote': 'ZEUR', 'status': 'online'},
+        }
+    }
+
+    # Regression fixture for the Kraken post_only bug (e.g. CGNEUR/CGNUSD):
+    # AssetPairs can list pairs with a non-'online' status that Kraken's
+    # Ticker endpoint rejects, breaking the whole batch if included.
+    ASSET_PAIRS_RESPONSE_WITH_NON_ONLINE = {
+        'error': [],
+        'result': {
+            'XXBTZUSD': {'altname': 'XBTUSD', 'wsname': 'XBT/USD', 'quote': 'ZUSD', 'status': 'online'},
+            'XETHZUSD': {'altname': 'ETHUSD', 'wsname': 'ETH/USD', 'quote': 'ZUSD', 'status': 'online'},
+            'XXBTZEUR': {'altname': 'XBTEUR', 'wsname': 'XBT/EUR', 'quote': 'ZEUR', 'status': 'online'},
+            'CGNEUR': {'altname': 'CGNEUR', 'wsname': 'CGN/EUR', 'quote': 'ZEUR', 'status': 'post_only'},
         }
     }
 
@@ -149,14 +162,23 @@ class TestKrakenClientListMarkets(unittest.TestCase):
         }
         self.client = KrakenClient(config, self.test_logger)
 
-    def _mock_get(self, ticker_response=None):
+    def _mock_get(self, ticker_response=None, asset_pairs_response=None):
         """Route mocked GETs to AssetPairs/Ticker fixture responses by path"""
         ticker_response = ticker_response or self.TICKER_RESPONSE
+        asset_pairs_response = asset_pairs_response or self.ASSET_PAIRS_RESPONSE
 
         def fake_get(url, params=None, timeout=None):
             if url.endswith(KrakenClient.ASSET_PAIRS_PATH):
-                return MockResponse(self.ASSET_PAIRS_RESPONSE)
+                return MockResponse(asset_pairs_response)
             if url.endswith(KrakenClient.TICKER_PATH):
+                pair_param = (params or {}).get('pair', '')
+                requested_pairs = pair_param.split(',') if pair_param else []
+                # Simulate Kraken's real behavior: a batch containing any
+                # pair key the Ticker fixture doesn't recognize is rejected
+                # wholesale with a global error, not a per-pair one.
+                unknown = [p for p in requested_pairs if p not in ticker_response['result']]
+                if unknown:
+                    return MockResponse({'error': ['EQuery:Unknown asset pair'], 'result': {}})
                 return MockResponse(ticker_response)
             raise AssertionError(f"Unexpected URL: {url}")
 
@@ -184,6 +206,25 @@ class TestKrakenClientListMarkets(unittest.TestCase):
         self.assertTrue(all(m['quote'] == 'ZUSD' for m in markets))
         symbols = {m['symbol'] for m in markets}
         self.assertEqual(symbols, {'XBT/USD', 'ETH/USD'})
+
+    def test_list_markets_excludes_non_online_pairs(self):
+        """
+        Regression test for the Kraken post_only bug: pairs with a
+        non-'online' status (e.g. CGNEUR/CGNUSD with 'post_only') must be
+        excluded from the AssetPairs universe entirely, both from the final
+        result and from the pair keys sent to Ticker. If such a pair leaked
+        through, the mocked Ticker call would reject the whole batch (as
+        Kraken's real API does), and this test would fail with an
+        ExchangeError instead of returning markets.
+        """
+        self._mock_get(asset_pairs_response=self.ASSET_PAIRS_RESPONSE_WITH_NON_ONLINE)
+
+        markets = self.client.list_markets()
+
+        self.assertEqual(len(markets), 3)
+        symbols = {m['symbol'] for m in markets}
+        self.assertEqual(symbols, {'XBT/USD', 'ETH/USD', 'XBT/EUR'})
+        self.assertNotIn('CGN/EUR', symbols)
 
     def test_list_markets_symbol_round_trips_to_normalize_symbol(self):
         """Every returned symbol must be accepted by this instance's _normalize_symbol"""
