@@ -85,10 +85,12 @@ class TestKrakenClient(unittest.TestCase):
                   f"Low={first_candle.low}, Close={first_candle.close}")
 
     def test_invalid_limit_raises(self):
-        """Test that an explicit, arbitrary limit is rejected before any network call
+        """Test that a zero/negative limit is rejected before any network call
 
-        Kraken's OHLC endpoint has no limit/count parameter, so
-        `_validate_limit` rejects any explicit value other than -1 or 500.
+        Kraken's OHLC endpoint has no limit/count parameter, so explicit
+        candle counts are honored client-side by slicing after the fact
+        (see `_validate_limit`). Only 0 and negative values (other than the
+        -1 "no constraint" sentinel) are invalid.
         This must fail fast, without reaching `_retrieve_ohlcv_impl`.
         """
         config = {
@@ -104,7 +106,7 @@ class TestKrakenClient(unittest.TestCase):
             client.retrieve_ohlcv(
                 symbol="XBTUSD",
                 timeframe="1h",
-                limit=5,
+                limit=0,
                 disable_retries=True
             )
 
