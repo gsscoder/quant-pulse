@@ -9,9 +9,12 @@ kraken_markets:
 
 Example request:
 {
-  "top": 20
+  "top": 20,
+  "exclude_stable_fiat": true
 }
 target='ZUSD' (venue-native quote code) or target='*' for all markets
+exclude_stable_fiat drops pairs where both legs are non-crypto (e.g.
+USDT/USDC, EUR/USD, USDT/EUR) - peg-tracking noise, not real markets
 """
 
 from quant_pulse._core.handler_abc import Outcome, SignalHandler, HandlerInput
@@ -22,6 +25,19 @@ from typing import Optional, List, Type, Union, TYPE_CHECKING
 if TYPE_CHECKING:
     from quant_pulse.context import Context
     from quant_pulse._core.service_abc import Service
+
+# Venue-native codes for stablecoins and fiat currencies. A pair is "low
+# signal" for trading-decision purposes when BOTH legs are non-crypto (e.g.
+# USDT/USDC, EUR/USD, USDT/EUR) - it only tracks a peg, not a market.
+# Z-prefixed entries are Kraken's native fiat codes (ZUSD, ZEUR, ...).
+_STABLECOIN_CODES = frozenset({
+    'USDT', 'USDC', 'DAI', 'BUSD', 'TUSD', 'USDP', 'FDUSD', 'PYUSD', 'GUSD', 'EURT', 'EURC',
+})
+_FIAT_CODES = frozenset({
+    'USD', 'EUR', 'GBP', 'JPY', 'CHF', 'CAD', 'AUD', 'NZD',
+    'ZUSD', 'ZEUR', 'ZGBP', 'ZJPY', 'ZCAD', 'ZCHF', 'ZAUD', 'ZNZD',
+})
+_NON_CRYPTO_CODES = _STABLECOIN_CODES | _FIAT_CODES
 
 
 class MarketVolumeSignal(SignalHandler):
@@ -91,6 +107,9 @@ class MarketVolumeSignal(SignalHandler):
                     'top': {
                         'type': 'int', 'default': 100, 'required': False
                     },
+                    'exclude_stable_fiat': {
+                        'type': 'bool', 'default': False, 'required': False
+                    },
                 }
             },
             returns={
@@ -100,6 +119,30 @@ class MarketVolumeSignal(SignalHandler):
                 'markets': "List of {'symbol','quote_volume_24h','quote'} dicts, sorted descending by volume",
             },
         )
+
+    @staticmethod
+    def _is_low_signal_pair(symbol: str, quote: Optional[str]) -> bool:
+        """
+        True if both legs of the pair are non-crypto (stablecoin/fiat), e.g.
+        USDT/USDC, EUR/USD, USDT/EUR - tracks a peg, not a market.
+
+        Base is derived from 'symbol': split on '/' for slash-delimited
+        venues (Kraken), or by stripping the known 'quote' suffix for
+        concatenated symbols (Binance). If 'quote' is None (e.g. Binance's
+        all-quotes listing has no per-market quote field), the base can't
+        be determined and the pair is kept rather than guessed away.
+        """
+        if not quote or quote.upper() not in _NON_CRYPTO_CODES:
+            return False
+
+        if '/' in symbol:
+            base = symbol.split('/', 1)[0]
+        elif symbol.upper().endswith(quote.upper()):
+            base = symbol[:-len(quote)]
+        else:
+            return False
+
+        return bool(base) and base.upper() in _NON_CRYPTO_CODES
 
     def _validate_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Optional[Outcome]:
         """
@@ -140,6 +183,15 @@ class MarketVolumeSignal(SignalHandler):
 
         self._top = top
 
+        # Validate 'exclude_stable_fiat'
+        exclude_stable_fiat = False if not request else request.get('exclude_stable_fiat', False)
+
+        if not isinstance(exclude_stable_fiat, bool):
+            return self._invalid_req(
+                f"'exclude_stable_fiat' must be a boolean, got {request.get('exclude_stable_fiat')}")
+
+        self._exclude_stable_fiat = exclude_stable_fiat
+
         return None
 
     def _compute_signal_impl(self, target: str, signal_op: str, request: Optional[dict]) -> Outcome:
@@ -164,6 +216,9 @@ class MarketVolumeSignal(SignalHandler):
             markets = exchange_client.list_markets(quote=self._quote)
         except Exception as e:
             return self._error(str(e))
+
+        if self._exclude_stable_fiat:
+            markets = [m for m in markets if not self._is_low_signal_pair(m['symbol'], m.get('quote'))]
 
         if self._top != -1:
             markets = markets[:self._top]

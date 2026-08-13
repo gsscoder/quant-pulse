@@ -360,3 +360,59 @@ def test_empty_markets_list_is_not_an_error(test_logger):
         assert outcome.result['markets'] == []
     finally:
         ctx.close()
+
+
+# ---------------------------------------------------------------------------
+# 11. exclude_stable_fiat drops peg-only pairs (both legs stablecoin/fiat)
+# ---------------------------------------------------------------------------
+
+_MIXED_MARKETS = [
+    {'symbol': 'BTC/USD', 'quote_volume_24h': 100, 'quote': 'USD'},     # crypto/fiat -> keep
+    {'symbol': 'USDT/USDC', 'quote_volume_24h': 90, 'quote': 'USDC'},   # stable/stable -> drop
+    {'symbol': 'EUR/USD', 'quote_volume_24h': 80, 'quote': 'USD'},      # fiat/fiat -> drop
+    {'symbol': 'USDT/EUR', 'quote_volume_24h': 70, 'quote': 'EUR'},     # stable/fiat -> drop
+    {'symbol': 'ETH/USDT', 'quote_volume_24h': 60, 'quote': 'USDT'},    # crypto/stable -> keep
+    {'symbol': 'USDTUSDC', 'quote_volume_24h': 50, 'quote': 'USDC'},    # concatenated (Binance-style) -> drop
+]
+
+
+def test_exclude_stable_fiat_drops_peg_only_pairs(test_logger):
+    """exclude_stable_fiat=True removes pairs where both legs are stablecoin/fiat, slash or concatenated symbols."""
+    stub = FakeExchangeService(markets=list(_MIXED_MARKETS))
+    ctx = _make_markets_ctx(test_logger, 'fake_exchange', stub)
+    try:
+        outcome = ctx.get_signal_handler('test_markets').compute_signal(
+            '*', 'list_markets', {'exclude_stable_fiat': True, 'top': -1})
+
+        assert outcome.errors == {}
+        symbols = {m['symbol'] for m in outcome.result['markets']}
+        assert symbols == {'BTC/USD', 'ETH/USDT'}
+    finally:
+        ctx.close()
+
+
+def test_exclude_stable_fiat_defaults_to_false(test_logger):
+    """Without exclude_stable_fiat in the request, peg-only pairs are kept."""
+    stub = FakeExchangeService(markets=list(_MIXED_MARKETS))
+    ctx = _make_markets_ctx(test_logger, 'fake_exchange', stub)
+    try:
+        outcome = ctx.get_signal_handler('test_markets').compute_signal('*', 'list_markets', {'top': -1})
+
+        assert outcome.errors == {}
+        assert outcome.result['count'] == len(_MIXED_MARKETS)
+    finally:
+        ctx.close()
+
+
+def test_exclude_stable_fiat_non_bool_is_invalid_request(test_logger):
+    """A non-boolean exclude_stable_fiat value -> INVALID_REQUEST."""
+    stub = FakeExchangeService(markets=list(_MIXED_MARKETS))
+    ctx = _make_markets_ctx(test_logger, 'fake_exchange', stub)
+    try:
+        outcome = ctx.get_signal_handler('test_markets').compute_signal(
+            '*', 'list_markets', {'exclude_stable_fiat': 'yes'})
+
+        assert 'INVALID_REQUEST' in outcome.errors
+        assert outcome.result is None
+    finally:
+        ctx.close()

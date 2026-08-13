@@ -5,7 +5,7 @@ from quant_pulse.builder import ConfigBuilder
 from quant_pulse._core.handler_abc import Outcome, OutcomeError
 from quant_pulse.errors import ConfigError, HandlerNotFound
 
-__version__ = "0.3.2"
+__version__ = "0.3.9"
 __app_name__ = "Quant Pulse"
 
 __all__ = [
